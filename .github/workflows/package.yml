@@ -1,0 +1,110 @@
+name: Test and deliver
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Python 3.9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.9'
+      - run: make test package
+      - run: shellcheck tools/*.sh
+      - name: Require a versioned tag on protected main
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(jq -r '.KPlugin.Version' package/metadata.json)
+          test "$GITHUB_REF_NAME" = "v$version"
+          git merge-base --is-ancestor HEAD origin/main
+
+  plasma:
+    name: Plasma and Arch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test and package a clean source tree as an unprivileged user
+        shell: bash
+        run: |
+          mkdir -p dist
+          git archive HEAD | docker run --rm -i \
+            -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+            -v "$PWD/dist:/out" \
+            archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a \
+            bash -euo pipefail -c '
+              useradd -m builder
+              cd /home/builder
+              runuser -u builder -- tar -xf -
+              pacman -Syu --noconfirm --needed python pipewire libplasma kirigami \
+                plasma5support kpackage qt6-declarative ttf-dejavu breeze-icons
+              runuser -u builder -- bash tools/verify-arch.sh
+              install -m644 dist/*.plasmoid dist/*.pkg.tar.zst dist/SHA256SUMS /out/
+            '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plasma-pipewire-routes
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  provenance:
+    name: Attest packages
+    needs: [portable, plasma]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plasma-pipewire-routes
+      - run: sha256sum --strict -c SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            *.plasmoid
+            *.pkg.tar.zst
+            SHA256SUMS
+
+  release:
+    name: Publish tagged release
+    needs: provenance
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plasma-pipewire-routes
+      - name: Publish the tested bytes without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --strict -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "PipeWire Routes $GITHUB_REF_NAME" --generate-notes \
+            --notes 'Download the .plasmoid for a per-user Plasma 6 install or the .pkg.tar.zst for Arch Linux and CachyOS. Both contain the same widget. See the [installation and verification guide](https://github.com/cortezbuilds/plasma-pipewire-routes#install) before installing.' \
+            ./*.plasmoid ./*.pkg.tar.zst SHA256SUMS

@@ -13,7 +13,7 @@ ColumnLayout {
     spacing: Kirigami.Units.smallSpacing
 
     Repeater {
-        model: root.outputsPage ? root.graph.outputs.length : 0
+        model: root.outputsPage ? root.graph.outputs?.length || 0 : 0
         delegate: ColumnLayout {
             id: entry
             required property int index
@@ -21,6 +21,7 @@ ColumnLayout {
             Layout.fillWidth: true
             PC.ItemDelegate {
                 id: button
+                objectName: "output-" + entry.index
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 readonly property bool open: entry.node.name === root.selected
