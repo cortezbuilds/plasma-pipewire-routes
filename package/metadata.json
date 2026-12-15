@@ -1,0 +1,15 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "com.cortezbuilds.hdmihealth",
+    "Name": "PipeWire Routes",
+    "Description": "See which apps are linked to each audio output, including filters, mute state and device details",
+    "Icon": "audio-card",
+    "Authors": [{ "Name": "Cortez Builds" }],
+    "License": "MIT",
+    "Version": "2.0.0",
+    "Category": "Multimedia",
+    "EnabledByDefault": true
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
