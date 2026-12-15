@@ -8,7 +8,6 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
-
 SINKS = {"Audio/Sink", "Audio/Duplex", "Audio/Sink/Virtual"}
 PLAYBACK = "Stream/Output/Audio"
 
@@ -31,7 +30,7 @@ def default_output(objects):
                 except ValueError:
                     return ""
             if isinstance(value, dict):
-                return value.get("name") or ""
+                return str(value.get("name") or "")
     return ""
 
 
@@ -41,14 +40,17 @@ def device_route(props, devices):
     profile = props.get("card.profile.device")
     if profile is None:
         return {}
+    ports = device.get("EnumRoute", [])
     for route in device.get("Route", []):
         if str(route.get("device")) == str(profile):
+            # Some devices put static port details only in EnumRoute. The
+            # selected route's device is a profile ID, not the port index.
+            if route.get("index") is not None:
+                for port in ports:
+                    if str(port.get("index")) == str(route["index"]):
+                        return {**port, **route}
             return route
-    matches = [
-        r
-        for r in device.get("EnumRoute", [])
-        if str(profile) in map(str, r.get("devices", []))
-    ]
+    matches = [r for r in ports if str(profile) in map(str, r.get("devices", []))]
     return matches[0] if len(matches) == 1 else {}
 
 
@@ -58,7 +60,7 @@ def describe(node_id, info, devices, default):
     controls = first(params, "Props")
     fmt = first(params, "Format")
     route = device_route(p, devices)
-    name = p.get("node.name") or f"#{node_id}"
+    name = str(p.get("node.name") or f"#{node_id}")
     label = p.get("node.description") or p.get("node.nick") or name
     if p.get("media.class") == PLAYBACK:
         label = p.get("application.name") or label
@@ -88,7 +90,7 @@ def describe(node_id, info, devices, default):
     return {
         "id": node_id,
         "name": name,
-        "label": label,
+        "label": str(label),
         "kind": kind,
         "default": name == default,
         "state": info.get("state") or "unknown",
@@ -103,7 +105,7 @@ def describe(node_id, info, devices, default):
     }
 
 
-def walk(start, nodes, edges, bridges):
+def walk(start, nodes, edges, bridges, sink_ids):
     """One path per reachable node and activity state; collapse parallel channel links."""
     queue = deque([(start, [], True)])
     seen = set()
@@ -122,12 +124,19 @@ def walk(start, nodes, edges, bridges):
             for target, states in edges.get(source, {}).items()
         ]
         forward = [(n, states) for n, states in hops if n in nodes and n not in path]
-        if not forward:
+        cycle = any(n in path for n, _ in hops)
+        if cycle:
+            paths.append({"hops": path, "active": False, "cycle": True})
+        elif not forward:
+            # A paired sink with no onward link is an incomplete filter.
             paths.append(
                 {
                     "hops": path,
-                    "active": active and len(path) > 1,
-                    "cycle": any(n in path for n, _ in hops),
+                    "active": active
+                    and len(path) > 1
+                    and current in sink_ids
+                    and current not in bridges,
+                    "cycle": False,
                 }
             )
         for target, states in forward:
@@ -212,11 +221,7 @@ def snapshot(objects):
         if key in internal:
             continue
         stream = nodes[key]
-        paths = walk(key, nodes, edges, bridges)
-        for path in paths:
-            path["active"] = (
-                path["active"] and not path["cycle"] and path["hops"][-1] in sink_ids
-            )
+        paths = walk(key, nodes, edges, bridges, sink_ids)
         active = any(p["active"] for p in paths)
         if stream["state"] == "running" and not active:
             notes.append(
@@ -243,7 +248,16 @@ def snapshot(objects):
                     f"Loop in route from {nodes[route['id']]['label']}. Check the patchbay."
                 )
             if path["active"]:
-                for key in path["hops"]:
+                # The UI collapses a filter pair. Check the hidden output
+                # as well, but only if it feeds this particular destination.
+                hops = path["hops"]
+                paired = [
+                    source
+                    for current, target in zip(hops, hops[1:])
+                    for source in bridges.get(current, ())
+                    if "active" in edges.get(source, {}).get(target, ())
+                ]
+                for key in hops + paired:
                     node = nodes[key]
                     if node["available"] == "no":
                         notes.append(
@@ -265,7 +279,9 @@ def snapshot(objects):
         "nodes": nodes,
         "outputs": [o["id"] for o in outputs],
         "routes": routes,
-        "defaultPaths": walk(selected["id"], nodes, edges, bridges) if selected else [],
+        "defaultPaths": walk(selected["id"], nodes, edges, bridges, sink_ids)
+        if selected
+        else [],
         "issues": issues,
         "notes": notes,
     }

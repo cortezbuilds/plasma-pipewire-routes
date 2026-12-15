@@ -88,7 +88,8 @@ ColumnLayout {
                             PC.Label {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: [row.app ? (card.live ? qsTr("Active link") : row.last ? qsTr("No linked output") : qsTr("Inactive link")) : row.node.kind,
+                                text: [row.app ? (card.live ? qsTr("Active link") : card.path?.cycle ? qsTr("Loop detected")
+                                       : row.last ? qsTr("No linked output") : qsTr("No active path")) : row.node.kind,
                                        row.node.state, row.node.muted ? qsTr("Muted") : row.node.zero ? qsTr("Zero volume") : "",
                                        row.node.channels ? qsTr("%1 ch").arg(row.node.channels) : "",
                                        row.node.rate ? qsTr("%1 kHz").arg(row.node.rate / 1000) : "",

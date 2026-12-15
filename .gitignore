@@ -2,3 +2,7 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+/pkg/
+/src/
+/*.pkg.tar.*
+/*.src.tar.*

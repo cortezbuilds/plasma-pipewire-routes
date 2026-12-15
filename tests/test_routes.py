@@ -85,6 +85,85 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(model["state"], "notice")
         self.assertIn("muted", model["notes"][0])
 
+    def test_paired_filter_without_egress_is_incomplete(self):
+        group = {"node.link-group": "eq", "node.virtual": True}
+        model = graph(
+            node(1, "speakers", props=group),
+            node(2, "playback", routes.PLAYBACK, props=group),
+            node(3, "player", routes.PLAYBACK, "running"),
+            link(3, 1),
+        )
+        self.assertEqual(model["active"], 0)
+        self.assertEqual(model["state"], "notice")
+        self.assertEqual(model["routes"][0]["paths"][0]["hops"], [3, 1])
+
+    def test_muted_filter_egress_is_reported_only_on_its_active_path(self):
+        group = {"node.link-group": "eq", "node.virtual": True}
+        muted = {"Props": [{"mute": True}]}
+        items = [
+            node(1, "speakers"),
+            node(2, "eq", props=group),
+            node(3, "eq playback", routes.PLAYBACK, props=group, params=muted),
+            node(4, "player", routes.PLAYBACK, "running"),
+            node(5, "other playback", routes.PLAYBACK, props=group),
+            node(6, "headset"),
+            link(4, 2),
+            link(5, 6),
+        ]
+        live = graph(*items, link(3, 1))
+        self.assertEqual(live["active"], 1)
+        self.assertEqual(len(live["routes"]), 1)
+        self.assertIn("eq playback is muted", live["notes"][0])
+        self.assertEqual(graph(*items, link(3, 1, "paused"))["notes"], [])
+
+    def test_cycle_does_not_hide_a_working_branch(self):
+        model = graph(
+            node(1, "speakers"),
+            node(2, "player", routes.PLAYBACK, "running"),
+            node(3, "eq", "Audio/Filter"),
+            link(2, 3),
+            link(3, 3),
+            link(3, 1),
+        )
+        self.assertEqual(model["active"], 1)
+        self.assertTrue(any("Loop" in note for note in model["notes"]))
+        self.assertTrue(
+            any(p["cycle"] and not p["active"] for p in model["routes"][0]["paths"])
+        )
+
+    def test_selected_port_uses_matching_route_info_only(self):
+        device = obj(
+            "Device",
+            9,
+            params={
+                "Route": [{"index": 2, "device": 0}],
+                "EnumRoute": [
+                    {
+                        "index": 1,
+                        "devices": [0],
+                        "description": "HDMI",
+                        "available": "yes",
+                    },
+                    {
+                        "index": 2,
+                        "devices": [0],
+                        "description": "Headphones",
+                        "available": "no",
+                    },
+                ],
+            },
+        )
+        sink = node(1, "speakers", props={"device.id": 9, "card.profile.device": "0"})
+        model = graph(sink, device)
+        self.assertEqual(model["nodes"][1]["port"], "Headphones")
+        self.assertEqual(model["state"], "notice")
+        device["info"]["params"]["Route"] = []
+        self.assertEqual(graph(sink, device)["nodes"][1]["available"], "unknown")
+
+    def test_numeric_node_labels_do_not_break_output_sorting(self):
+        model = graph(node(1, "speakers", props={"node.description": 123}))
+        self.assertEqual(model["nodes"][1]["label"], "123")
+
     def test_running_without_link_is_not_proof_of_failure(self):
         model = graph(
             node(1, "speakers"), node(2, "player", routes.PLAYBACK, "running")

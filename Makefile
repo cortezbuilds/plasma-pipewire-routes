@@ -1,24 +1,30 @@
-.PHONY: check package
+.PHONY: test check preview package verify install arch
 PYTHON ?= python3
-QMLLINT ?= $(shell qmake6 -query QT_INSTALL_BINS)/qmllint
+QT_BINS ?= $(shell qmake6 -query QT_INSTALL_BINS)
+QMLLINT ?= $(QT_BINS)/qmllint
+QMLTESTRUNNER ?= $(QT_BINS)/qmltestrunner
+ARCHIVE = dist/plasma-pipewire-routes.plasmoid
 
-check:
+test:
 	$(PYTHON) -B -m unittest discover -s tests -v
+
+check: test preview
 	$(QMLLINT) -W 0 package/contents/ui/*.qml
 
-# Explicit inputs keep caches, editor backups and local files out of the release.
-define build
-from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
-root = Path("package")
-with ZipFile("dist/plasma-pipewire-routes.plasmoid", "w", ZIP_DEFLATED) as archive:
-    archive.write("LICENSE")
-    for name in ("metadata.json", "contents/code/routes.py", "contents/ui/*.qml"):
-        for path in sorted(root.glob(name)):
-            archive.write(path, path.relative_to(root))
-endef
-export build
+preview:
+	mkdir -p dist
+	$(PYTHON) -B -m tests.fixtures > dist/Fixtures.js
+	QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $(QMLTESTRUNNER) -input tests
 
 package:
+	$(PYTHON) -IB tools/package.py
+
+verify: check package
+	bash tools/verify-install.sh "$(ARCHIVE)"
+
+install: package
+	kpackagetool6 -t Plasma/Applet -i "$(ARCHIVE)"
+
+arch:
 	mkdir -p dist
-	$(PYTHON) -c "$$build"
+	PKGDEST="$(CURDIR)/dist" makepkg

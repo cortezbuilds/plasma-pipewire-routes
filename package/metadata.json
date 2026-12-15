@@ -7,7 +7,8 @@
     "Icon": "audio-card",
     "Authors": [{ "Name": "Cortez Builds" }],
     "License": "MIT",
-    "Version": "2.0.0",
+    "Website": "https://github.com/cortezbuilds/plasma-pipewire-routes",
+    "Version": "2.0.1",
     "Category": "Multimedia",
     "EnabledByDefault": true
   },
