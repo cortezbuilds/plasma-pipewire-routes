@@ -251,3 +251,114 @@ class RoutesTest(unittest.TestCase):
                 subprocess, "run", return_value=subprocess.CompletedProcess([], 0, raw)
             ):
                 self.assertEqual(routes.read_graph()["state"], "unknown")
+
+    def test_sonusmix_group_requires_onward_link(self):
+        items = [
+            node(1, "speakers"),
+            node(2, "player", routes.PLAYBACK, "running"),
+            node(
+                3,
+                "sonusmix.group.X",
+                "Audio/Duplex",
+                props={"node.description": "HDMI TV"},
+            ),
+            link(2, 3),
+        ]
+        disconnected = graph(*items)
+        self.assertEqual(disconnected["nodes"][3]["kind"], "Virtual")
+        self.assertEqual(disconnected["state"], "notice")
+        self.assertEqual(disconnected["active"], 0)
+        self.assertIn("HDMI TV", str(disconnected["notes"]))
+        self.assertEqual(
+            graph(*items, link(3, 1))["routes"][0]["paths"],
+            [{"hops": [2, 3, 1], "active": True, "cycle": False}],
+        )
+        self.assertEqual(
+            graph(
+                node(1, "jamesdsp_sink", props={"node.virtual": True}),
+                *items[1:2],
+                link(2, 1),
+            )["active"],
+            0,
+        )
+
+    def test_hdmi_profiles_and_action(self):
+        device = hdmi_card()
+        ports = graph(node(1, "speakers"), device)["hdmi"]
+        self.assertEqual(
+            [opt["label"] for opt in ports[0]["options"]], ["Stereo", "5.1", "7.1"]
+        )
+        self.assertEqual(ports[0]["channels"], "6")
+        self.assertTrue(ports[0]["options"][1]["selected"])
+        with (
+            patch.object(routes, "dump", return_value=[device]),
+            patch.object(subprocess, "run") as call,
+        ):
+            for args in [("50", "4"), ("51", "3"), ("50", "2;echo"), ("50", "0")]:
+                with self.assertRaises(ValueError):
+                    routes.set_profile(*args)
+            call.assert_not_called()
+            with patch.object(routes, "dump", side_effect=[[device], [hdmi_card(3)]]):
+                routes.set_profile("50", "3")
+            self.assertEqual(
+                call.call_args.args[0],
+                [
+                    "pactl",
+                    "set-card-profile",
+                    "alsa_card.demo",
+                    "output:hdmi-surround71-extra1",
+                ],
+            )
+
+
+def hdmi_card(selected=2):
+    return obj(
+        "Device",
+        9,
+        props={"object.serial": 50, "device.name": "alsa_card.demo"},
+        params={
+            "Profile": [{"index": selected}],
+            "EnumProfile": [
+                {
+                    "index": i,
+                    "available": "yes",
+                    "name": "output:hdmi-" + mode + "-extra1",
+                }
+                for i, mode in enumerate(
+                    ("invalid", "stereo", "surround", "surround71", "stereo")
+                )
+            ],
+            "EnumRoute": [
+                {
+                    "name": "hdmi-output-1",
+                    "available": "yes",
+                    "profiles": [0, 1, 2, 3],
+                    "info": [
+                        2,
+                        "device.product.name",
+                        "TV",
+                        "audio.channels.detected",
+                        "6",
+                    ],
+                },
+                {"name": "hdmi-output-2", "available": "no", "profiles": [4]},
+            ],
+        },
+    )
+
+
+class MatrixTest(unittest.TestCase):
+    def test_only_live_endpoints_without_links_or_injected_syntax(self):
+        matrix = routes.sonusmix_state(
+            graph(
+                node(1, "speakers"),
+                node(2, 'weird "name"', routes.PLAYBACK, "running"),
+                node(3, "sonusmix.group.X", "Audio/Duplex"),
+                link(2, 1),
+            )
+        )
+        self.assertIn("active_sinks: [EphemeralNode(1, sink)]", matrix)
+        self.assertIn("active_sources: [EphemeralNode(2, source)]", matrix)
+        self.assertNotIn("EphemeralNode(3", matrix)
+        self.assertIn(json.dumps('weird "name"'), matrix)
+        self.assertIn("links: []", matrix)

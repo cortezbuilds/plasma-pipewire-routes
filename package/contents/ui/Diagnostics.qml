@@ -9,9 +9,52 @@ ColumnLayout {
     id: root
     required property var graph
     required property bool outputsPage
+    signal setProfile(string serial, int profileIndex)
     property string selected: ""
     spacing: Kirigami.Units.smallSpacing
 
+    Repeater {
+        model: root.outputsPage && root.graph.tools?.profile ? root.graph.hdmi?.length || 0 : 0
+        delegate: ColumnLayout {
+            id: port
+            required property int index
+            readonly property var device: root.graph.hdmi?.[index] || ({})
+            Layout.fillWidth: true
+            PC.Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                font.weight: Font.DemiBold
+                text: qsTr("%1 · HDMI / DP").arg(port.device.label || "")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Repeater {
+                    model: port.device.options?.length || 0
+                    delegate: PC.Button {
+                        required property int index
+                        readonly property var option: port.device.options?.[index] || ({})
+                        Layout.fillWidth: true
+                        objectName: "profile-" + port.device.serial + "-" + option.index
+                        text: (option.selected ? "✓ " : "") + (option.label || "")
+                        flat: true
+                        checked: !!option.selected
+                        Accessible.description: qsTr("Switch card profile for %1").arg(port.device.label)
+                        onClicked: if (!option.selected) root.setProfile(port.device.serial, option.index)
+                    }
+                }
+            }
+            PC.Label {
+                Layout.fillWidth: true
+                font: Kirigami.Theme.smallFont
+                opacity: 0.85
+                text: (port.device.channels ? qsTr("Display reports %1 PCM channels. ").arg(port.device.channels) : "")
+                      + qsTr("Switching profiles can interrupt other outputs on this card.")
+                wrapMode: Text.Wrap
+            }
+            Kirigami.Separator { Layout.fillWidth: true }
+        }
+    }
     Repeater {
         model: root.outputsPage ? root.graph.outputs?.length || 0 : 0
         delegate: ColumnLayout {

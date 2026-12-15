@@ -1,13 +1,14 @@
 # Build in a reviewed checkout with makepkg -si as a regular user.
 pkgname=plasma-pipewire-routes
-pkgver=2.0.1
+pkgver=2.1.0
 pkgrel=1
-pkgdesc='Read-only playback routes and output diagnostics for KDE Plasma 6'
+pkgdesc='Playback routes and HDMI profiles for KDE Plasma 6'
 arch=('any')
 url="https://github.com/cortezbuilds/$pkgname"
 license=('MIT')
 depends=('libplasma' 'kirigami' 'plasma5support' 'pipewire' 'python>=3.9')
 optdepends=('pavucontrol: open the volume mixer'
+            'libpulse: switch HDMI profiles using pactl'
             'plasma-pa: open KDE Sound settings'
             'sonusmix: edit audio routing'
             'qpwgraph: inspect the PipeWire graph'

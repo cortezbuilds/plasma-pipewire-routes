@@ -11,6 +11,7 @@ Item {
     readonly property var graph: monitor.graph
     property string launchError: ""
     signal launch(string command)
+    signal setProfile(string serial, int profileIndex)
 
     Layout.minimumWidth: Kirigami.Units.gridUnit * 16
     Layout.preferredWidth: Kirigami.Units.gridUnit * 23
@@ -65,6 +66,8 @@ Item {
             Layout.fillWidth: true
             Layout.minimumHeight: 0
             Layout.minimumWidth: 0
+            leftPadding: mirrored ? Kirigami.Units.largeSpacing : 0
+            rightPadding: mirrored ? 0 : Kirigami.Units.largeSpacing
             contentWidth: availableWidth
             clip: true
             Connections {
@@ -80,6 +83,7 @@ Item {
                     graph: root.graph
                 }
                 Diagnostics {
+                    onSetProfile: (serial, profileIndex) => root.setProfile(serial, profileIndex)
                     Layout.fillWidth: true
                     visible: tabs.currentIndex !== 0 || !root.graph.nodes
                     graph: root.graph
@@ -95,25 +99,29 @@ Item {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
         }
-        RowLayout {
+        GridLayout {
+            columns: 2
             Layout.fillWidth: true
             Repeater {
-                model: ["mixer", "routing", "graph"]
+                model: ["mixer", "graph", "jamesdsp", "sonusmix"]
                 delegate: PC.Button {
+                    flat: true
                     id: tool
+                    Layout.fillWidth: true
                     required property string modelData
                     readonly property string program: root.graph.tools?.[modelData] || ""
                     visible: program.length > 0
-                    text: modelData === "mixer" ? qsTr("Mixer") : modelData === "graph" ? qsTr("Graph") : qsTr("Routing")
-                    Accessible.description: program
-                    PC.ToolTip.text: program
+                    text: modelData === "mixer" ? qsTr("Mixer") : modelData === "graph" ? qsTr("Patchbay") : modelData === "jamesdsp" ? "JamesDSP" : "Sonusmix"
+                    Accessible.description: modelData === "sonusmix" ? qsTr("Edit connections in Sonusmix. The 0.1.1 Flatpak opens a temporary live matrix.") : text
+                    PC.ToolTip.text: Accessible.description
                     PC.ToolTip.visible: hovered
                     objectName: modelData
                     onClicked: root.launch(tool.program)
                 }
             }
-            Item { Layout.fillWidth: true }
             PC.Label {
+                Layout.columnSpan: 2
+                Layout.alignment: Qt.AlignRight
                 Layout.minimumWidth: 0
                 elide: Text.ElideLeft
                 text: root.graph.checked ? Qt.formatTime(new Date(root.graph.checked), "hh:mm:ss") : "—"

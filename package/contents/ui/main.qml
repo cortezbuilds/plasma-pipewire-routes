@@ -82,9 +82,15 @@ PlasmoidItem {
     fullRepresentation: Dashboard {
         monitor: readings
         launchError: root.launchError
+        onSetProfile: (serial, profileIndex) => {
+            if (/^[0-9]+$/.test(serial) && profileIndex >= 0) {
+                root.launchError = ""
+                launcher.connectSource(root.command + " --set-profile " + serial + " " + profileIndex)
+            }
+        }
         onLaunch: command => {
             root.launchError = ""
-            launcher.connectSource(command)
+            launcher.connectSource(command === "flatpak run org.sonusmix.Sonusmix" ? root.command + " --sonusmix" : command)
         }
     }
 }

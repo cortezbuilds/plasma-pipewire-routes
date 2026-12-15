@@ -2,8 +2,11 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -66,8 +69,10 @@ def describe(node_id, info, devices, default):
         label = p.get("application.name") or label
     port = route.get("description") or route.get("name") or ""
     profile = p.get("device.profile.description") or p.get("device.profile.name") or ""
+    group = name.startswith("sonusmix.group.") and p.get("media.class") in SINKS
     virtual = (
-        p.get("node.virtual") in (True, "true")
+        group
+        or p.get("node.virtual") in (True, "true")
         or p.get("media.class") == "Audio/Sink/Virtual"
     )
     kind = "Virtual" if virtual else "Output"
@@ -92,6 +97,7 @@ def describe(node_id, info, devices, default):
         "name": name,
         "label": str(label),
         "kind": kind,
+        "needsOutput": group or name == "jamesdsp_sink",
         "default": name == default,
         "state": info.get("state") or "unknown",
         "error": info.get("error") or "",
@@ -135,7 +141,8 @@ def walk(start, nodes, edges, bridges, sink_ids):
                     "active": active
                     and len(path) > 1
                     and current in sink_ids
-                    and current not in bridges,
+                    and current not in bridges
+                    and not nodes[current]["needsOutput"],
                     "cycle": False,
                 }
             )
@@ -241,6 +248,20 @@ def snapshot(objects):
         notes.append(
             "The default port is disconnected. Check the output selected in Sound settings."
         )
+    for output in outputs:
+        if (
+            output["needsOutput"]
+            and not edges.get(output["id"])
+            and (
+                output["default"]
+                or any(
+                    path["hops"][-1] == output["id"]
+                    for r in routes
+                    for path in r["paths"]
+                )
+            )
+        ):
+            notes.append(f"{output['label']}: no onward link from this virtual output.")
     for route in routes:
         for path in route["paths"]:
             if path["cycle"]:
@@ -277,6 +298,7 @@ def snapshot(objects):
         "defaultName": default,
         "defaultId": selected["id"] if selected else None,
         "nodes": nodes,
+        "hdmi": hdmi_ports(objects),
         "outputs": [o["id"] for o in outputs],
         "routes": routes,
         "defaultPaths": walk(selected["id"], nodes, edges, bridges, sink_ids)
@@ -287,24 +309,191 @@ def snapshot(objects):
     }
 
 
+def hdmi_ports(objects):
+    """Offer only connected ACP HDMI ports and their output-only profiles."""
+    ports = []
+    labels = {"stereo": "Stereo", "surround": "5.1", "surround71": "7.1"}
+    for obj in objects:
+        if not obj["type"].endswith(":Device"):
+            continue
+        info = obj.get("info") or {}
+        props = info.get("props") or {}
+        serial = props.get("object.serial")
+        card = props.get("device.name", "")
+        if not str(serial).isdigit() or not card.startswith("alsa_card."):
+            continue
+        params = info.get("params") or {}
+        current = first(params, "Profile").get("index")
+        for port in params.get("EnumRoute", []):
+            if port.get("available") != "yes" or not port.get("name", "").startswith(
+                "hdmi-output-"
+            ):
+                continue
+            raw = port.get("info") or []
+            details = raw if isinstance(raw, dict) else dict(zip(raw[1::2], raw[2::2]))
+            options = []
+            for profile in params.get("EnumProfile", []):
+                idx = profile.get("index")
+                if (
+                    idx not in port.get("profiles", [])
+                    or profile.get("available") == "no"
+                    or type(idx) is not int
+                ):
+                    continue
+                match = re.fullmatch(
+                    r"output:hdmi-(stereo|surround|surround71)(?:-extra[0-9]+)?",
+                    profile.get("name", ""),
+                )
+                if match:
+                    options.append(
+                        {
+                            "index": idx,
+                            "name": profile["name"],
+                            "label": labels[match[1]],
+                            "selected": idx == current,
+                        }
+                    )
+            if options:
+                ports.append(
+                    {
+                        "serial": str(serial),
+                        "card": card,
+                        "label": details.get("device.product.name")
+                        or port.get("description")
+                        or port["name"],
+                        "channels": details.get("audio.channels.detected", ""),
+                        "options": options,
+                    }
+                )
+    return ports
+
+
+def dump():
+    return json.loads(
+        subprocess.run(["pw-dump"], capture_output=True, check=True, timeout=3).stdout
+    )
+
+
+def find_profile(serial, index):
+    for port in hdmi_ports(dump()):
+        if port["serial"] == serial:
+            for option in port["options"]:
+                if str(option["index"]) == index:
+                    return port["card"], option
+    raise ValueError("HDMI profile no longer available. Refresh Outputs.")
+
+
+def set_profile(serial, index):
+    card, option = find_profile(serial, index)
+    if option["selected"]:
+        return
+    subprocess.run(
+        ["pactl", "set-card-profile", card, option["name"]], check=True, timeout=4
+    )
+    for _ in range(5):
+        time.sleep(0.2)
+        _, current = find_profile(serial, index)
+        if current["selected"] and current["name"] == option["name"]:
+            return
+    raise ValueError("The HDMI profile change was not confirmed.")
+
+
+SONUSMIX = "org.sonusmix.Sonusmix"
+
+
+def sonusmix_state(model):
+    """Build an unlocked 0.1.1 matrix. IDs are valid only for this launch."""
+    endpoints = []
+
+    def endpoint(key, kind):
+        desc = f"EphemeralNode({int(key)}, {kind})"
+        label = model["nodes"][key]["label"]
+        title = json.dumps(
+            "".join(c if c.isprintable() else " " for c in label)[:128],
+            ensure_ascii=False,
+        )
+        endpoints.append(
+            f'{desc}: (descriptor: {desc}, is_placeholder: false, display_name: {title}, custom_name: None, icon_name: "", details: [], volume: 1.0, volume_mixed: true, volume_locked_muted: UnmutedUnlocked)'
+        )
+        return desc
+
+    sources = [endpoint(r["id"], "source") for r in model["routes"]]
+    sinks = [
+        endpoint(key, "sink")
+        for key in model["outputs"]
+        if model["nodes"][key]["available"] != "no"
+        and not model["nodes"][key]["name"].startswith("sonusmix.group.")
+    ]
+    return (
+        '(version: "0.1.1", state: ('
+        f"active_sources: [{', '.join(sources)}], active_sinks: [{', '.join(sinks)}], "
+        f"endpoints: {{{', '.join(endpoints)}}}, "
+        "links: [], persistent_nodes: {}, applications: {}, devices: {}, group_nodes: {}))"
+    )
+
+
+def open_sonusmix():
+    # Keep private file formats version-gated. Other versions open normally.
+    info = subprocess.run(
+        ["flatpak", "info", SONUSMIX],
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        timeout=5,
+        text=True,
+        check=True,
+    )
+    # The upstream 0.1.1 export has no AppStream version. Match that build by digest.
+    known = "dec920206e1cb276ccfd97255a26c4c539156ff2fc4d640a9eeb1e4d79c577bd"
+    if known not in info.stdout and not re.search(
+        r"(?m)^\s*Version:\s*0\.1\.1\s*$", info.stdout
+    ):
+        return subprocess.call(["flatpak", "run", SONUSMIX])
+    cache = Path.home() / ".var/app" / SONUSMIX / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pipewire-routes-", dir=cache) as session:
+        data = Path(session) / SONUSMIX
+        data.mkdir()
+        (data / "state.ron").write_text(
+            sonusmix_state(snapshot(dump())), encoding="utf-8"
+        )
+        return subprocess.call(
+            ["flatpak", "run", f"--env=SONUSMIX_DATA_DIR={session}", SONUSMIX]
+        )
+
+
 def tools():
     """Only expose fixed, installed launchers; no device data becomes a command."""
     commands = {
         "mixer": ["pavucontrol"],
         "graph": ["qpwgraph"],
-        "routing": ["sonusmix"],
+        "sonusmix": ["sonusmix"],
+        "jamesdsp": ["jamesdsp"],
     }
     if not shutil.which("pavucontrol"):
         commands["mixer"] = ["systemsettings", "kcm_pulseaudio"]
     if not shutil.which("qpwgraph"):
         commands["graph"] = ["helvum"]
-    if not shutil.which("sonusmix"):
-        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-        if any(
-            (p / "app/org.sonusmix.Sonusmix/current/active").exists()
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    for tool, app in (
+        ("sonusmix", "org.sonusmix.Sonusmix"),
+        ("jamesdsp", "me.timschneeberger.jdsp4linux"),
+    ):
+        if not shutil.which(tool) and any(
+            (p / "app" / app / "current/active").exists()
             for p in (data / "flatpak", Path("/var/lib/flatpak"))
         ):
-            commands["routing"] = ["flatpak", "run", "org.sonusmix.Sonusmix"]
+            commands[tool] = ["flatpak", "run", app]
+    if shutil.which("pactl"):
+        commands["profile"] = ["pactl"]
+    if shutil.which("qdbus6") and shutil.which(commands["jamesdsp"][0]):
+        commands["jamesdsp"] = [
+            "qdbus6",
+            "me.timschneeberger.jdsp4linux",
+            "/jdsp4linux/gui",
+            "me.timschneeberger.jdsp4linux.Gui.raiseWindow",
+            "||",
+            *commands["jamesdsp"],
+        ]
     return {
         key: " ".join(argv) for key, argv in commands.items() if shutil.which(argv[0])
     }
@@ -312,8 +501,7 @@ def tools():
 
 def read_graph():
     try:
-        result = subprocess.run(["pw-dump"], capture_output=True, check=True, timeout=3)
-        return snapshot(json.loads(result.stdout))
+        return snapshot(dump())
     except FileNotFoundError:
         reason = "Install the PipeWire utilities (pw-dump)."
     except subprocess.TimeoutExpired:
@@ -326,6 +514,16 @@ def read_graph():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--sonusmix"]:
+        sys.exit(open_sonusmix())
+    if len(sys.argv) > 1:
+        if len(sys.argv) != 4 or sys.argv[1] != "--set-profile":
+            sys.exit("Expected --set-profile SERIAL INDEX")
+        try:
+            set_profile(*sys.argv[2:])
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            sys.exit(str(error))
+        sys.exit(0)
     print(
         json.dumps(
             {**read_graph(), "tools": tools(), "checked": int(time.time() * 1000)}
