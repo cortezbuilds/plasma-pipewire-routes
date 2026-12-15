@@ -3,12 +3,12 @@
   "KPlugin": {
     "Id": "com.cortezbuilds.hdmihealth",
     "Name": "PipeWire Routes",
-    "Description": "See which apps are linked to each audio output, including filters, mute state and device details",
+    "Description": "See which apps are linked to each audio output, and switch connected HDMI profiles",
     "Icon": "audio-card",
     "Authors": [{ "Name": "Cortez Builds" }],
     "License": "MIT",
     "Website": "https://github.com/cortezbuilds/plasma-pipewire-routes",
-    "Version": "2.0.1",
+    "Version": "2.1.0",
     "Category": "Multimedia",
     "EnabledByDefault": true
   },

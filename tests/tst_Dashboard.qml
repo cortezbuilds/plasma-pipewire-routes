@@ -6,7 +6,7 @@ import "../dist/Fixtures.js" as Fixtures
 
 Rectangle {
     width: 420
-    height: 410
+    height: 470
     color: Kirigami.Theme.backgroundColor
 
     Dashboard {
@@ -19,6 +19,11 @@ Rectangle {
         signalName: "launch"
     }
 
+    SignalSpy {
+        id: profileSpy
+        target: popup
+        signalName: "setProfile"
+    }
     TestCase {
         name: "Dashboard"
         when: windowShown
@@ -28,7 +33,7 @@ Rectangle {
             report.checked = Date.now()
             popup.monitor.receive({stdout: JSON.stringify(report)})
             compare(popup.monitor.status, state)
-            verify(waitForRendering(popup))
+            verify(waitForPolish(popup))
         }
 
         function click(name) {
@@ -51,6 +56,14 @@ Rectangle {
             loadReport("active")
             click("outputsTab")
             verify(waitForRendering(popup))
+            compare(profileSpy.count, 0)
+            verify(click("profile-50-2").checked)
+            compare(profileSpy.count, 0)
+            click("profile-50-3")
+            compare(profileSpy.count, 1)
+            compare(profileSpy.signalArguments[0][0], "50")
+            compare(profileSpy.signalArguments[0][1], 3)
+            grabImage(popup.parent).save("dist/outputs.png")
             tryCompare(click("output-0"), "open", true)
             loadReport("unknown")
             verify(!findChild(popup, "outputsTab").visible)

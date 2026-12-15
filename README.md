@@ -5,7 +5,7 @@
 
 See where each app sends audio. The panel counts active playback streams. The
 popup follows the links through filters and virtual outputs to the device and
-shows your system default separately.
+shows your system default separately. Switch connected HDMI profiles from Outputs.
 
 <p><img src="docs/routes.png" width="420" alt="The music player goes through Studio EQ to a USB DAC while the default is Built-in Speakers"></p>
 
@@ -90,12 +90,40 @@ gh attestation verify plasma-pipewire-routes.plasmoid --repo cortezbuilds/plasma
 
 The widget samples `pw-dump` every five seconds in the panel and every two
 seconds while open. It follows visible links and `node.link-group` filter pairs.
-Private DSP or network hops may be invisible. It never records audio, uploads
-data, changes routes or runs a repair. App and device names are local. Review
-screenshots before sharing.
+Private DSP or network hops may be invisible. Monitoring never changes routes,
+records audio or uploads data. App and device names are local. Review screenshots
+before sharing.
+
+### Switch HDMI profiles
+
+Open **Outputs** and choose **Stereo**, **5.1** or **7.1** for a connected display.
+With PipeWire Pulse and `pactl` installed, the widget offers the output-only
+profiles reported by each connected ALSA HDMI/DP port. Only a click changes a
+profile. The helper checks the card serial and available profiles again, calls
+`pactl set-card-profile` and verifies the result. A card can expose one port at
+a time. Switching may interrupt sound on its other ports. Use the Plasma volume
+menu to select the system default.
+
+The reported PCM count comes from the port. The selected profile and the
+receiver's speaker layout can differ. The widget does not configure upmixing
+or encoded passthrough.
+
+### Edit routing
 
 Optional buttons open installed tools. **Mixer** opens pavucontrol or KDE Sound.
-**Routing** opens Sonusmix (native or Flatpak). **Graph** opens qpwgraph or Helvum.
+**Patchbay** opens qpwgraph or Helvum. **JamesDSP** raises the processor or
+launches it. For opt-in processing, use an empty allowlist in JamesDSP and
+explicitly assign an app to its sink or add it to the allowlist. Check for saved
+per-app targets if a stream ignores the default.
+
+**Sonusmix** opens the installed editor. For the recognized 0.1.1 Flatpak,
+the widget opens a temporary matrix populated from current playback streams and
+available sinks. It creates no group nodes or saved links. Connections you edit
+can affect live audio. Close and reopen after device changes to refresh IDs.
+Launch Sonusmix directly for your saved workspace. Native and unrecognized
+versions use their normal workspace. Quit a running instance before switching
+workspaces. A Sonusmix group needs a link to a destination. An app feeding
+only an unconnected group does not count as active playback.
 
 ## Troubleshooting
 
@@ -132,7 +160,7 @@ and release tags also produce GitHub build attestations.
 
 To release, update `KPlugin.Version` and `pkgver` together, reset `pkgrel` to
 1 for a new version, and merge by pull request. On the tested `main` commit,
-create and push a signed tag matching the version, such as `v2.0.1`. The
+create and push a signed tag matching the version, such as `v2.1.0`. The
 workflow checks tag and branch ancestry, reruns the tests, attests the
 artifacts and publishes those same bytes to GitHub Releases. Only the release
 job has repository write permission.
